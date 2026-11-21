@@ -613,13 +613,16 @@
       white-space: normal;
       overflow-wrap: anywhere;
     }
-  </style>
+  
+.home-lang-upper-left{display:flex;align-items:center;justify-content:flex-start;gap:8px;max-width:100%;flex-wrap:wrap;text-align:left;margin:0 0 8px}.home-lang-upper-left>div,.home-lang-upper-left>label:has(#languageSelect){display:flex;align-items:center;justify-content:flex-start;text-align:left;gap:8px;max-width:100%;flex-wrap:wrap;width:auto;margin:0}.home-lang-upper-left #languageSelect{width:auto;min-height:44px;max-width:100%;box-sizing:border-box}.home-lang-upper-left #languageStatus{flex-basis:100%;margin:0}.home-lang-upper-left #languageStatus:empty{display:none}
+</style>
 </head>
 
 <body>
   <main class="app">
     <section id="homeScreen" class="screen active">
       <div class="card">
+        <div class="home-lang-upper-left"><label class="language-settings" for="languageSelect"><span data-i18n="language">言語</span><select id="languageSelect"></select></label></div>
         <h1 class="title" data-i18n="gameTitle">水滴キャッチ</h1>
         <p class="subtitle" data-i18n="intro">
           水滴がコップに<br />
@@ -641,7 +644,7 @@
         </label>
         <p id="nameDisclosure" data-i18n="nameDisclosure" class="notice">名前を入力すると、名前と記録がランキングに公開されます。空欄でも遊べます。</p>
         <div id="nameError" class="name-error" role="alert" aria-live="polite"></div>
-        <label class="language-settings" for="languageSelect"><span data-i18n="language">言語</span><select id="languageSelect"></select></label>
+        
         <div class="sound-settings">
           <button id="soundToggle" class="secondary-btn" type="button" aria-pressed="true">音：オン</button>
           <label for="soundVolume"><span data-i18n="volume">音量</span> <input id="soundVolume" type="range" min="0" max="1" step="0.05" value="0.2" /></label>
