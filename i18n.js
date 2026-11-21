@@ -30,7 +30,7 @@ function getLanguageLocale(language) {
 function languageFromLocale(locale) {
   if (typeof locale !== 'string') return null;
   const tag = locale.trim().toLowerCase().replaceAll('_', '-');
-  const parts = tag.split('-');
+  const fields = tag.split('-'); const extension = fields.findIndex((field, i) => i > 0 && /^[a-z0-9]$/.test(field)); const parts = extension < 0 ? fields : fields.slice(0, extension);
   const base = parts[0];
   if (base === 'zh') {
     if (parts.includes('hant')) return 'zh-Hant';
@@ -48,8 +48,9 @@ function create(options = {}) {
   let saved = null;
   try { saved = options.storage?.getItem(key) ?? null; } catch (_) {}
   const browserCandidates = Array.isArray(options.browserLanguages) ? options.browserLanguages : [];
-  const preferred = [...browserCandidates, options.browserLanguage].map(languageFromLocale).find(available);
-  let language = available(saved) ? saved : preferred || 'en';
+  const preferences = [...browserCandidates, options.browserLanguage].filter(value => typeof value === 'string' && value.trim());
+  const preferred = preferences.map(languageFromLocale).find(available);
+  let language = available(saved) ? saved : preferred || (!preferences.length && available('ja') ? 'ja' : 'en');
   function setLanguage(value) {
     if (!available(value)) return false;
     language = value;
