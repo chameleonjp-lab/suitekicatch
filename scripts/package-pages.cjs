@@ -1,6 +1,6 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path');
-const RUNTIME_FILES=Object.freeze(["index.html","languages.js","i18n.js","audio.js","normal-score-ack8.js"]);
+const RUNTIME_FILES=Object.freeze(["social-card-9b54ee76.jpg","index.html","languages.js","i18n.js","audio.js","normal-score-ack8.js"]);
 function inside(root,target){
   const relative=path.relative(root,target);
   return relative===''||(!relative.startsWith('..'+path.sep)&&relative!=='..'&&!path.isAbsolute(relative));
