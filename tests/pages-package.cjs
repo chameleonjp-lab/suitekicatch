@@ -3,7 +3,7 @@ const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const root=path.join(__dirname,'..');
 const entry=path.join(root,'scripts/package-pages.cjs');
-const expected=["index.html","languages.js","i18n.js","audio.js","normal-score-ack8.js"];
+const expected=["social-card-9b54ee76.jpg","index.html","languages.js","i18n.js","audio.js","normal-score-ack8.js"];
 if(!fs.existsSync(entry)){
   test('explicit runtime packager is available',()=>assert.fail('missing scripts/package-pages.cjs'));
 }else{
@@ -80,3 +80,20 @@ if(!fs.existsSync(entry)){
     assert.deepEqual(fs.readdirSync(f.output),[]);
   });
 }
+
+
+test('public card has a single canonical and matching static OGP/X; binary is the reviewed JPEG',()=>{
+  const html=fs.readFileSync(path.join(root,'index.html'),'utf8');
+  const head=html.slice(0,html.indexOf('</head>'));
+  assert.deepEqual([...head.matchAll(/<link rel="canonical" href="([^"]+)">/g)].map(m=>m[1]),["https://chameleonjp-lab.github.io/suitekicatch/"]);
+  const metadata=[...head.matchAll(/<meta (?:property|name)="((?:og|twitter):[^"]+)" content="([^"]+)">/g)].map(m=>m.slice(1,3));
+  const expected={"og:type": "website", "og:url": "https://chameleonjp-lab.github.io/suitekicatch/", "og:title": "水滴キャッチ", "og:description": "水滴がコップに完全に入ったと思ったらタップする、タイミングゲーム。", "og:image": "https://chameleonjp-lab.github.io/suitekicatch/social-card-9b54ee76.jpg", "og:image:type": "image/jpeg", "og:image:width": "1200", "og:image:height": "630", "og:image:alt": "水滴キャッチ。青い水滴と透明な水色のコップ。", "twitter:card": "summary_large_image", "twitter:title": "水滴キャッチ", "twitter:description": "水滴がコップに完全に入ったと思ったらタップする、タイミングゲーム。", "twitter:image": "https://chameleonjp-lab.github.io/suitekicatch/social-card-9b54ee76.jpg", "twitter:image:alt": "水滴キャッチ。青い水滴と透明な水色のコップ。"};
+  assert.equal(metadata.length,Object.keys(expected).length);
+  assert.deepEqual(Object.fromEntries(metadata),expected);
+  const bytes=fs.readFileSync(path.join(root,"social-card-9b54ee76.jpg"));
+  assert.equal(bytes.readUInt16BE(0),0xffd8);
+  assert.equal(bytes.readUInt16BE(bytes.length-2),0xffd9);
+  assert.equal(require('node:crypto').createHash('sha256').update(bytes).digest('hex'),'9b54ee76244070a5d8644691a70e1a757d79d220377255d7030cf3d9a37f4605');
+  assert.equal(html.includes("https://chameleonjp.codeberg.page/suiteki_catch/"),false,'existing share controls still point to old host');
+  assert.ok(html.includes('ranking.html?game=suiteki_catch'),'ranking identity unchanged');
+});
