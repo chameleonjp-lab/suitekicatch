@@ -606,6 +606,9 @@
     .language-settings { display: grid; gap: 6px; margin: 12px 0; }
     #languageSelect { width: 100%; min-height: 44px; font: inherit; background: #fff; color: #111; }
 
+    .share-fallback:not([hidden]) { display: grid; gap: 6px; min-width: 0; }
+    .share-fallback textarea { width: 100%; min-height: 6rem; box-sizing: border-box; font: inherit; font-size: max(1rem, 16px); }
+
     #shareGameBtn, #shareResultBtn {
       background: #000;
       color: #fff;
@@ -652,6 +655,10 @@
         <div class="button-area">
           <button id="startBtn" data-i18n="start" class="primary-btn" type="button">ゲームスタート</button>
           <button id="shareGameBtn" data-i18n="shareX" class="secondary-btn" type="button">Xでシェア</button>
+          <div id="homeShareFallback" class="share-fallback" hidden>
+            <label for="homeShareText" data-i18n="copyManual">共有文をコピー</label>
+            <textarea id="homeShareText" rows="5" readonly></textarea>
+          </div>
           <a data-i18n="ranking" class="secondary-btn ranking-link" href="https://chameleonjp-lab.github.io/chameleonjp_lab/ranking.html?game=suiteki_catch" target="_blank" rel="noopener noreferrer">ランキング</a>
         </div>
       </div>
@@ -702,6 +709,10 @@
 
         <div class="button-area">
           <button id="shareResultBtn" data-i18n="shareX" class="secondary-btn" type="button">Xでシェア</button>
+          <div id="resultShareFallback" class="share-fallback" hidden>
+            <label for="resultShareText" data-i18n="copyManual">共有文をコピー</label>
+            <textarea id="resultShareText" rows="5" readonly></textarea>
+          </div>
           <a data-i18n="ranking" class="secondary-btn ranking-link" href="https://chameleonjp-lab.github.io/chameleonjp_lab/ranking.html?game=suiteki_catch" target="_blank" rel="noopener noreferrer">ランキング</a>
           <button id="retryBtn" data-i18n="retry" class="primary-btn" type="button">再ゲーム</button>
           <button id="endBtn" data-i18n="home" class="secondary-btn" type="button">ゲーム終了</button>
@@ -913,6 +924,7 @@
       }
 
       function applyLanguage() {
+        clearShareFallback();
         document.documentElement.lang = localeState.language;
         document.title = t("gameTitle");
         document.querySelectorAll("[data-i18n]").forEach((element) => {
@@ -992,6 +1004,7 @@
       }
 
       function showScreen(screenName) {
+        clearShareFallback();
         els.homeScreen.classList.toggle("active", screenName === "home");
         els.gameScreen.classList.toggle("active", screenName === "game");
         els.resultScreen.classList.toggle("active", screenName === "result");
@@ -1519,8 +1532,19 @@
         }, 1000);
       }
 
-      function shareOrCopy(shareData) {
-        const text = String(shareData.text || "");
+      let shareAttempt = 0;
+
+      function clearShareFallback() {
+        shareAttempt += 1;
+        for (const role of ["home", "result"]) {
+          document.getElementById(role + "ShareFallback").hidden = true;
+          document.getElementById(role + "ShareText").value = "";
+        }
+        return shareAttempt;
+      }
+
+      async function shareOrCopy(text, role) {
+        const attempt = clearShareFallback();
         const intent = new URL("https://twitter.com/intent/tweet");
         intent.searchParams.set("text", text);
         let popup = null;
@@ -1528,7 +1552,7 @@
           // A noopener open can return null even on success. Detach a blank
           // window first, then navigate without exposing an opener or referrer.
           popup = window.open("about:blank", "_blank");
-          if (!popup) throw new Error("Popup unavailable");
+          if (!popup || popup.closed) throw new Error("Popup unavailable");
           popup.opener = null;
           if (popup.opener !== null) throw new Error("Popup opener not detached");
           const navigation = popup.document.createElement("a");
@@ -1538,17 +1562,27 @@
           navigation.href = intent.href;
           popup.document.body.append(navigation);
           navigation.click();
-          navigation.remove();
+          return;
         } catch (_) {
           try { popup?.close(); } catch (_) { /* Copy remains available. */ }
-          window.prompt(t("copyManual"), text);
+        }
+        try {
+          await navigator.clipboard.writeText(text);
+          if (attempt === shareAttempt) showToast(t("copied"));
+        } catch (_) {
+          if (attempt !== shareAttempt) return;
+          const field = document.getElementById(role + "ShareText");
+          field.value = text;
+          document.getElementById(role + "ShareFallback").hidden = false;
+          field.focus();
+          field.select();
         }
       }
 
       function shareGame() {
         const title = t("gameTitle");
         const text = t("shareHome", { title, url: GAME_URL });
-        shareOrCopy({ title, text });
+        return shareOrCopy(text, "home");
       }
 
 
@@ -1559,7 +1593,7 @@
         const title = t("gameTitle");
         const outcome = t({ clear: "outcomeClear", fail: "outcomeFail", retire: "outcomeRetire" }[latestResult.status]);
         const text = t("shareResult", { title, outcome, score: latestResult.seconds, url: GAME_URL });
-        shareOrCopy({ title, text });
+        return shareOrCopy(text, "result");
       }
 
 
