@@ -1407,6 +1407,8 @@
 
       function startGame() {
         gameActive = true;
+      void import(/* @vite-ignore */ "https://chameleonjp-lab.github.io/chameleonjp_lab/play-start.js").then(module => module.recordPlayStart("suiteki_catch")).catch(() => {});
+
         scoreSubmitted = false;
         onlineResultInfo = null;
         els.retireBtn.disabled = false;
