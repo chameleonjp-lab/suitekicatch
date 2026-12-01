@@ -1314,10 +1314,26 @@
 
       async function loadBestScoreRanking(result, participation, generation = rankingReadGeneration.best) {
         const client = getSupabaseClient();
-        const { data, error } = await client.rpc("get_best_score_ranking", {
-          p_game_slug: GAME_SLUG,
-          p_limit: 30
-        });
+        let timer;
+        let response;
+        try {
+          const controller = typeof AbortController === "function" ? new AbortController() : null;
+          const query = client.rpc("get_best_score_ranking", {
+            p_game_slug: GAME_SLUG,
+            p_limit: 30
+          });
+          const read = controller && typeof query?.abortSignal === "function" ? query.abortSignal(controller.signal) : query;
+          response = typeof setTimeout === "function" ? await Promise.race([
+            read,
+            new Promise((_, reject) => { timer = setTimeout(() => {
+              reject(new Error("Ranking read timed out"));
+              controller?.abort();
+            }, 8000); })
+          ]) : await read;
+        } finally {
+          if (timer !== undefined) clearTimeout(timer);
+        }
+        const { data, error } = response;
 
         if (!isCurrentOnlineResult(result, participation) || generation !== rankingReadGeneration.best) return;
         if (error) throw error;
@@ -1333,10 +1349,26 @@
 
       async function loadFirstTryRanking(result, participation, generation = rankingReadGeneration.first) {
         const client = getSupabaseClient();
-        const { data, error } = await client.rpc("get_first_try_ranking", {
-          p_game_slug: GAME_SLUG,
-          p_limit: 30
-        });
+        let timer;
+        let response;
+        try {
+          const controller = typeof AbortController === "function" ? new AbortController() : null;
+          const query = client.rpc("get_first_try_ranking", {
+            p_game_slug: GAME_SLUG,
+            p_limit: 30
+          });
+          const read = controller && typeof query?.abortSignal === "function" ? query.abortSignal(controller.signal) : query;
+          response = typeof setTimeout === "function" ? await Promise.race([
+            read,
+            new Promise((_, reject) => { timer = setTimeout(() => {
+              reject(new Error("Ranking read timed out"));
+              controller?.abort();
+            }, 8000); })
+          ]) : await read;
+        } finally {
+          if (timer !== undefined) clearTimeout(timer);
+        }
+        const { data, error } = response;
 
         if (!isCurrentOnlineResult(result, participation) || generation !== rankingReadGeneration.first) return;
         if (error) throw error;
