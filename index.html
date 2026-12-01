@@ -1414,11 +1414,19 @@
         els.firstRankingList.innerHTML = "";
         setRankingTab("best");
 
+        const readRankings = () => Promise.allSettled([
+          refreshRanking("best", result, participation),
+          refreshRanking("first", result, participation)
+        ]);
+        let initialRead;
+        let confirmed = false;
         if (participation && participation.eligible && !scoreSubmitted) {
           scoreSubmitted = true;
 
           try {
-            await submitScore(result, participation);
+            const submission = submitScore(result, participation);
+            initialRead = readRankings();
+            confirmed = Boolean(await submission);
             if (!isCurrentOnlineResult(result, participation)) return;
           } catch (error) {
             if (!isCurrentOnlineResult(result, participation)) return;
@@ -1435,10 +1443,7 @@
           els.onlineStats.appendChild(line);
         }
 
-        await Promise.allSettled([
-          refreshRanking("best", result, participation),
-          refreshRanking("first", result, participation)
-        ]);
+        await (confirmed ? readRankings() : initialRead ?? readRankings());
       }
 
       function getElapsedMs() {
