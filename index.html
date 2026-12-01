@@ -1019,13 +1019,26 @@
           return null;
         }
         try {
-          if (!raw) return null;
-          const parsed = JSON.parse(raw);
-          if (!parsed || typeof parsed.seconds !== "number") return null;
-          return parsed;
-        } catch (_) {
+          if (raw === null) return null;
+          if (raw === "" && throwOnReadError) throw new Error("Unrecognized best record");
+        } catch (error) {
+          if (throwOnReadError) throw error;
           return null;
         }
+        let parsed;
+        try {
+          parsed = JSON.parse(raw);
+        } catch (_) {
+          return null; // Keep recovery for invalid JSON as before.
+        }
+        if (throwOnReadError && parsed !== null &&
+            (typeof parsed !== "object" || Array.isArray(parsed) ||
+             !Object.hasOwn(parsed, "seconds") ||
+             (typeof parsed.seconds === "number" && (!Number.isFinite(parsed.seconds) ||
+              (Object.hasOwn(parsed, "status") && !["clear", "fail", "retire"].includes(parsed.status)))))) {
+          throw new Error("Unrecognized best record");
+        }
+        return parsed && typeof parsed.seconds === "number" ? parsed : null;
       }
 
       function saveBest(result) {
@@ -1044,6 +1057,7 @@
         if (!shouldSave) return;
 
         const data = {
+          ...currentBest,
           seconds: result.seconds,
           status: result.status,
           message: result.message,
