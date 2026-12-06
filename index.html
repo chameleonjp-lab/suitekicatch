@@ -606,6 +606,9 @@
     .language-settings { display: grid; gap: 6px; margin: 12px 0; }
     #languageSelect { width: 100%; min-height: 44px; font: inherit; background: #fff; color: #111; }
 
+    .image-share-panel:not([hidden]) { display:grid; gap:8px; text-align:center; min-width:0; }
+    .image-share-panel img { display:block; max-width:100%; max-height:42svh; width:auto; margin-inline:auto; -webkit-touch-callout:default; }
+    .score-best:not([hidden]) { display:block; margin-top:8px; color:#15516f; font-weight:800; }
     .share-fallback:not([hidden]) { display: grid; gap: 6px; min-width: 0; }
     .share-fallback textarea { width: 100%; min-height: 6rem; box-sizing: border-box; font: inherit; font-size: max(1rem, 16px); }
 
@@ -691,6 +694,7 @@
         <div class="score-box">
           <div class="score-label" data-i18n="patienceScore">忍耐スコア</div>
           <div id="scoreValue" class="score-value">0秒</div>
+          <div id="scoreBest" class="score-best" data-i18n="newBest" hidden></div>
         </div>
 
         <div id="resultMessage" class="message-box">
@@ -709,6 +713,15 @@
 
         <div class="button-area">
           <button id="shareResultBtn" data-i18n="shareX" class="secondary-btn" type="button">Xでシェア</button>
+          <div id="imageSharePanel" class="image-share-panel" hidden aria-labelledby="imageShareHelp">
+            <p id="imageShareHelp"></p>
+            <img id="resultSharePreview" alt="" />
+            <a id="downloadResultImage" class="secondary-btn ranking-link" download="suitekicatch-result.png"></a>
+            <a id="openXWithResult" class="secondary-btn ranking-link" target="_blank" rel="noopener noreferrer"></a>
+            <label for="imageShareText" data-i18n="copyManual">共有文をコピー</label>
+            <textarea id="imageShareText" rows="4" readonly style="font-size:16px;width:100%;resize:vertical"></textarea>
+            <button id="closeImageShare" class="secondary-btn" type="button"></button>
+          </div>
           <div id="resultShareFallback" class="share-fallback" hidden>
             <label for="resultShareText" data-i18n="copyManual">共有文をコピー</label>
             <textarea id="resultShareText" rows="5" readonly></textarea>
@@ -1528,16 +1541,30 @@
         handleOnlineResult(result);
       }
 
-      function renderResult(result) {
+      function resultPresentation(result) {
         const isClear = result.status === "clear";
         const isRetire = result.status === "retire";
-        els.resultTitle.textContent = t(isClear ? "resultClear" : isRetire ? "resultRetire" : "resultFail");
-        els.resultBadge.textContent = t(isClear ? "badgeClear" : isRetire ? "badgeRetire" : "badgeFail");
-        els.resultBadge.classList.toggle("fail", !isClear);
-        els.scoreValue.textContent = t("points", { score: result.seconds });
-        // Stored Japanese messages remain intact; presentation uses the fixed score.
-        els.resultMessage.textContent = t("second" + String(result.seconds).padStart(2, "0"));
-        els.finalJudge.textContent = t(isClear ? "judgeClear" : isRetire ? "judgeRetire" : "judgeFail");
+        return {
+          isClear,
+          title: t(isClear ? "resultClear" : isRetire ? "resultRetire" : "resultFail"),
+          badge: t(isClear ? "badgeClear" : isRetire ? "badgeRetire" : "badgeFail"),
+          score: t("points", { score: result.seconds }),
+          // Stored Japanese messages remain intact; presentation uses the fixed score.
+          message: t("second" + String(result.seconds).padStart(2, "0")),
+          judge: t(isClear ? "judgeClear" : isRetire ? "judgeRetire" : "judgeFail"),
+          best: bestUpdatedResults.has(result) ? t("newBest") : ""
+        };
+      }
+
+      function renderResult(result) {
+        const shown = resultPresentation(result);
+        els.resultTitle.textContent = shown.title;
+        els.resultBadge.textContent = shown.badge;
+        els.resultBadge.classList.toggle("fail", !shown.isClear);
+        els.scoreValue.textContent = shown.score;
+        els.resultMessage.textContent = shown.message;
+        els.finalJudge.textContent = shown.judge;
+        document.getElementById("scoreBest").hidden = !shown.best;
         playResultAudio(result);
       }
 
@@ -1586,9 +1613,22 @@
       }
 
       let shareAttempt = 0;
+      let imageShareUrl = null;
+      let nativeSharePending = false;
 
       function clearShareFallback() {
         shareAttempt += 1;
+        nativeSharePending = false;
+        const panel = document.getElementById("imageSharePanel");
+        if (panel) {
+          panel.hidden = true;
+          document.getElementById("resultSharePreview").removeAttribute("src");
+          document.getElementById("downloadResultImage").removeAttribute("href");
+          document.getElementById("openXWithResult").removeAttribute("href");
+          document.getElementById("imageShareText").value = "";
+        }
+        if (imageShareUrl) URL.revokeObjectURL(imageShareUrl);
+        imageShareUrl = null;
         for (const role of ["home", "result"]) {
           document.getElementById(role + "ShareFallback").hidden = true;
           document.getElementById(role + "ShareText").value = "";
@@ -1639,16 +1679,150 @@
       }
 
 
-      function shareResult() {
-        if (!latestResult || !Number.isInteger(latestResult.seconds) ||
-            latestResult.seconds < 1 || latestResult.seconds > 65 ||
-            !["clear", "fail", "retire"].includes(latestResult.status)) return;
-        const title = t("gameTitle");
-        const outcome = t({ clear: "outcomeClear", fail: "outcomeFail", retire: "outcomeRetire" }[latestResult.status]);
-        const text = t("shareResult", { title, outcome, score: latestResult.seconds, url: GAME_URL });
-        return shareOrCopy(text, "result");
+      const imageShareLabels = {
+        ja: ["結果画像を保存", "Xの投稿画面を開く", "画像を保存してから、Xの投稿画面で添付してください。", "閉じる"],
+        en: ["Save result image", "Open X composer", "Save the image, then attach it in the X composer.", "Close"],
+        es: ["Guardar imagen", "Abrir redactor de X", "Guarda la imagen y adjúntala en el redactor de X.", "Cerrar"],
+        "pt-BR": ["Salvar imagem", "Abrir editor do X", "Salve a imagem e anexe-a no editor do X.", "Fechar"],
+        "zh-Hans": ["保存结果图片", "打开 X 发帖页面", "保存图片后，在 X 发帖页面添加图片。", "关闭"],
+        fr: ["Enregistrer l’image", "Ouvrir l’éditeur X", "Enregistrez l’image, puis joignez-la dans l’éditeur X.", "Fermer"],
+        de: ["Ergebnisbild speichern", "X-Editor öffnen", "Speichere das Bild und hänge es im X-Editor an.", "Schließen"],
+        ko: ["결과 이미지 저장", "X 작성 화면 열기", "이미지를 저장한 다음 X 작성 화면에서 첨부하세요.", "닫기"],
+        ru: ["Сохранить изображение", "Открыть редактор X", "Сохраните изображение и прикрепите его в редакторе X.", "Закрыть"],
+        it: ["Salva immagine", "Apri editor di X", "Salva l’immagine e allegala nell’editor di X.", "Chiudi"],
+        "zh-Hant": ["儲存結果圖片", "開啟 X 發文頁面", "儲存圖片後，在 X 發文頁面附加圖片。", "關閉"],
+        id: ["Simpan gambar hasil", "Buka penulisan di X", "Simpan gambar lalu lampirkan di halaman penulisan X.", "Tutup"],
+        tr: ["Sonuç görselini kaydet", "X düzenleyicisini aç", "Görseli kaydedip X düzenleyicisinde ekle.", "Kapat"],
+        vi: ["Lưu ảnh kết quả", "Mở trình soạn X", "Lưu ảnh rồi đính kèm trong trình soạn X.", "Đóng"],
+        th: ["บันทึกภาพผลลัพธ์", "เปิดหน้าสร้างโพสต์ X", "บันทึกภาพแล้วแนบในหน้าสร้างโพสต์ X", "ปิด"]
+      };
+
+      function closeImageShare() {
+        clearShareFallback();
+        els.shareResultBtn.focus();
       }
 
+      function drawResultImage(shown) {
+        const canvas = document.createElement("canvas");
+        canvas.width = 900;
+        canvas.height = 980;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) throw new Error("Canvas unavailable");
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        const panel = (x, y, w, h, radius, color) => {
+          ctx.fillStyle = color;
+          ctx.beginPath(); ctx.roundRect(x, y, w, h, radius); ctx.fill();
+        };
+        const line = (value, x, y, width, size, weight, color, font = "system-ui, sans-serif") => {
+          ctx.fillStyle = color;
+          for (; size > 12; size--) {
+            ctx.font = weight + " " + size + "px " + font;
+            if (ctx.measureText(value).width <= width) break;
+          }
+          ctx.fillText(value, x, y, width);
+        };
+        const paragraphs = (value, y, width, size, weight, color) => {
+          ctx.font = weight + " " + size + "px system-ui, sans-serif";
+          const tokens = typeof Intl.Segmenter === "function"
+            ? Array.from(new Intl.Segmenter(localeState.language, { granularity: "word" }).segment(value), part => part.segment)
+            : (/\s/u.test(value) ? value.split(/(\s+)/u) : Array.from(value));
+          const lines = [];
+          let row = "";
+          for (const token of tokens) {
+            if (row && ctx.measureText(row + token).width > width) { lines.push(row.trim()); row = ""; }
+            row += row ? token : token.trimStart();
+          }
+          if (row.trim()) lines.push(row.trim());
+          const step = Math.min(size + 11, 98 / Math.max(1, lines.length));
+          lines.forEach((item, i) => line(item, 450, y + (i - (lines.length - 1) / 2) * step, width, Math.min(size, step - 3), weight, color));
+        };
+        const bg = ctx.createLinearGradient(0, 0, 0, 980);
+        bg.addColorStop(0, "#c0e9fb"); bg.addColorStop(1, "#f8fcff");
+        ctx.fillStyle = bg; ctx.fillRect(0, 0, 900, 980);
+        const halo = ctx.createRadialGradient(450, 130, 8, 450, 130, 250);
+        halo.addColorStop(0, "#f8fdff"); halo.addColorStop(1, "rgba(255,255,255,0)");
+        ctx.fillStyle = halo; ctx.fillRect(0, 0, 900, 425);
+        panel(54, 44, 792, 886, 48, "#c7e1ef");
+        panel(54, 34, 792, 883, 48, "#f8fcff");
+
+        // The same drop glyph and a glass rim/water line inspired by the live game.
+        ctx.fillStyle = "#dbeef8";
+        ctx.strokeStyle = "#5893b6"; ctx.lineWidth = 5;
+        ctx.beginPath(); ctx.moveTo(407, 136); ctx.lineTo(419, 184);
+        ctx.quadraticCurveTo(450, 197, 481, 184); ctx.lineTo(493, 136); ctx.closePath(); ctx.fill(); ctx.stroke();
+        ctx.beginPath(); ctx.ellipse(450, 136, 44, 9, 0, 0, Math.PI * 2); ctx.fillStyle = "#edf8ff"; ctx.fill(); ctx.stroke();
+        ctx.beginPath(); ctx.ellipse(450, 177, 24, 6, 0, 0, Math.PI * 2); ctx.fillStyle = "#a8dcf4"; ctx.fill();
+        line("💧", 450, 98, 78, 56, 400, "#1f6f9f", '"Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif');
+
+        line(t("gameTitle"), 450, 259, 702, 66, 900, "#154d70");
+        line(shown.title, 450, 332, 688, 44, 850, "#154d70");
+        panel(217, 369, 466, 56, 27, shown.isClear ? "#dcebfa" : "#f7e2e4");
+        line(shown.badge, 450, 399, 424, 34, 850, shown.isClear ? "#154d70" : "#a1373d");
+        panel(105, 453, 690, 216, 31, "#deeff9");
+        line(t("patienceScore"), 450, 494, 637, 32, 740, "#3b6178");
+        line(shown.score, 450, 570, 624, 104, 900, "#154d70");
+        if (shown.best) line(shown.best, 450, 636, 610, 28, 850, "#154d70");
+        panel(105, 688, 690, 131, 28, "#e7f3fb");
+        paragraphs(shown.message, 754, 618, 35, 820, "#1d2b36");
+        paragraphs(shown.judge, 866, 654, 28, 680, "#3b6178");
+        line(new URL(GAME_URL).host + "/suitekicatch/", 450, 946, 792, 22, 650, "#3b6178");
+
+        const encoded = canvas.toDataURL("image/png").split(",")[1];
+        if (!encoded) throw new Error("PNG unavailable");
+        return new Blob([Uint8Array.from(atob(encoded), char => char.charCodeAt(0))], { type: "image/png" });
+      }
+
+      async function shareResult() {
+        const result = latestResult;
+        if (nativeSharePending || !result || !els.resultScreen.classList.contains("active") ||
+            !Number.isInteger(result.seconds) || result.seconds < 1 || result.seconds > CLEAR_SECONDS ||
+            !["clear", "fail", "retire"].includes(result.status)) return;
+        const attempt = clearShareFallback();
+        const locale = localeState.language;
+        const isCurrent = () => attempt === shareAttempt && result === latestResult &&
+          els.resultScreen.classList.contains("active") && locale === localeState.language;
+        const shown = resultPresentation(result);
+        const title = t("gameTitle");
+        const outcome = t({ clear: "outcomeClear", fail: "outcomeFail", retire: "outcomeRetire" }[result.status]);
+        const nativeText = t("shareResult", { title, outcome, score: result.seconds, url: "" }).trim();
+        const postText = [nativeText, GAME_URL].join("\n");
+        let image;
+        try { image = drawResultImage(shown); } catch (_) { return shareOrCopy(postText, "result"); }
+        let data;
+        try {
+          if (typeof navigator.share === "function" && typeof navigator.canShare === "function" && typeof File === "function") {
+            const files = [new File([image], "suitekicatch-result.png", { type: "image/png" })];
+            const full = { files, text: nativeText, url: GAME_URL };
+            if (navigator.canShare({ files }) && navigator.canShare(full)) data = full;
+          }
+        } catch (_) { /* Continue with manual attachment. */ }
+        if (data) {
+          nativeSharePending = true;
+          try { await navigator.share(data); return; }
+          catch (error) { if (error?.name === "AbortError") return; }
+          finally { if (isCurrent()) nativeSharePending = false; }
+        }
+        if (!isCurrent()) return;
+        try { imageShareUrl = URL.createObjectURL(image); } catch (_) { return shareOrCopy(postText, "result"); }
+        const [saveLabel, openLabel, help, closeLabel] = imageShareLabels[locale] || imageShareLabels.en;
+        const preview = document.getElementById("resultSharePreview");
+        preview.src = imageShareUrl;
+        preview.alt = [title, shown.title, shown.score].join(" · ");
+        const save = document.getElementById("downloadResultImage");
+        save.href = imageShareUrl;
+        save.textContent = saveLabel;
+        const open = document.getElementById("openXWithResult");
+        const intent = new URL("https://x.com/intent/tweet");
+        intent.searchParams.set("text", postText);
+        open.href = intent.href;
+        open.textContent = openLabel;
+        document.getElementById("imageShareHelp").textContent = help;
+        document.getElementById("imageShareText").value = postText;
+        document.getElementById("closeImageShare").textContent = closeLabel;
+        document.getElementById("imageSharePanel").hidden = false;
+        save.focus();
+      }
 
       function goHome() {
         gameActive = false;
@@ -1669,6 +1843,10 @@
       els.endBtn.addEventListener("click", () => { gameAudio.play("select"); goHome(); });
       els.shareGameBtn.addEventListener("click", () => { gameAudio.play("select"); shareGame(); });
       els.shareResultBtn.addEventListener("click", () => { gameAudio.play("select"); shareResult(); });
+      document.getElementById("closeImageShare").addEventListener("click", closeImageShare);
+      document.getElementById("imageSharePanel").addEventListener("keydown", event => {
+        if (event.key === "Escape") closeImageShare();
+      });
       els.nameInput.addEventListener("input", () => {
         savePlayerName(els.nameInput.value.trim());
         setLocalized(els.nameError, "");
