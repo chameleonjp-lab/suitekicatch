@@ -31,12 +31,13 @@ function fixture(raw, options = {}) {
   };
   const element = () => ({ textContent: '', classList: { toggle() {} } });
   const els = Object.fromEntries(['bestValue', 'resultTitle', 'resultBadge', 'scoreValue', 'resultMessage', 'finalJudge'].map(k => [k, element()]));
-  const context = { localStorage: storage, els, t: (key, values) => key + (values ? ':' + JSON.stringify(values) : ''), getElapsedMs: () => 12000, getScoreSeconds: () => 12, showScreen: value => { context.screen = value; }, handleOnlineResult: value => { context.onlineResult = value; }, playResultAudio() {} };
+  const scoreBest = { hidden: false };
+  const context = { scoreBest, document: { getElementById(id) { assert.equal(id, 'scoreBest'); return scoreBest; } }, localStorage: storage, els, t: (key, values) => key + (values ? ':' + JSON.stringify(values) : ''), getElapsedMs: () => 12000, getScoreSeconds: () => 12, showScreen: value => { context.screen = value; }, handleOnlineResult: value => { context.onlineResult = value; }, playResultAudio() {} };
   if (options.accessFails) Object.defineProperty(context, 'localStorage', { get() { throw new Error('access blocked'); } });
   vm.createContext(context);
   // Execute only inspected best-record functions and finish/render functions. No bootstrap, browser or RPC.
   const bestFunctions = html.slice(html.indexOf('      function loadBest('), html.indexOf('      function readSavedPlayerName('));
-  vm.runInContext('const STORAGE_KEY="waterDropPatienceBest_v2"; const bestUpdatedResults=new WeakSet(); let gameActive=true, animationId=null, latestResult=null; const CLEAR_MS=65000, secondMessages={12:"twelve"};\n' + bestFunctions + '\n' + extract('finishGame') + '\n' + extract('renderResult') + '\nthis.marked=result=>bestUpdatedResults.has(result);', context, { timeout: 1000 });
+  vm.runInContext('const STORAGE_KEY="waterDropPatienceBest_v2"; const bestUpdatedResults=new WeakSet(); let gameActive=true, animationId=null, latestResult=null; const CLEAR_MS=65000, secondMessages={12:"twelve"};\n' + bestFunctions + '\n' + extract('finishGame') + '\n' + extract('resultPresentation') + '\n' + extract('renderResult') + '\nthis.marked=result=>bestUpdatedResults.has(result);', context, { timeout: 1000 });
   return { context, entries, key, options, raw: () => entries.get(key), writes: () => writes };
 }
 const high = '{"seconds":60,"status":"clear","message":"original","savedAt":"old","legacy":"keep"}';
@@ -61,6 +62,7 @@ test('finish still renders result and continues online-result handling after fai
   assert.equal(f.context.screen, 'result');
   assert.equal(f.context.els.scoreValue.textContent, 'points:{"score":12}');
   assert.equal(f.context.onlineResult.seconds, 12);
+  assert.equal(f.context.scoreBest.hidden, true);
   assert.equal(f.raw(), high);
 });
 for (const [name, raw, seconds, status, save] of [

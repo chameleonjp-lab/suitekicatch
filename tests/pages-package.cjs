@@ -42,6 +42,16 @@ if(!fs.existsSync(entry)){
     assert.throws(()=>stageRuntime(f.source,f.output),/undeclared/);
     assert.deepEqual(fs.readdirSync(f.output),[]);
   });
+  test('inline runtime URL code is not mistaken for a CSS asset',()=>{
+    const f=fixture({extra:'<script>URL.revokeObjectURL(temporaryImage); const file = new URL(gameUrl);</script>'});
+    const result=stageRuntime(f.source,f.output);
+    assert.deepEqual(fs.readdirSync(result).sort(),[...expected].sort());
+  });
+  test('undeclared stylesheet URL remains rejected',()=>{
+    const f=fixture({extra:'<style>.preview{background:url(extra.png)}</style>'});
+    assert.throws(()=>stageRuntime(f.source,f.output),/undeclared/);
+    assert.deepEqual(fs.readdirSync(f.output),[]);
+  });
   test('symlink runtime input is rejected without following it',()=>{
     const omitted=expected.at(-1),f=fixture({omit:omitted});
     const target=path.join(f.base,'target');fs.writeFileSync(target,'private sentinel',{flag:'wx'});fs.symlinkSync(target,path.join(f.source,omitted));

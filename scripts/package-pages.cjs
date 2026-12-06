@@ -22,8 +22,10 @@ function stageRuntime(repositoryRoot,outputParent){
     return {name,bytes};
   });
   const html=files.find(file=>file.name==='index.html').bytes.toString('utf8');
-  const refs=[...html.matchAll(/\b(?:src|href)\s*=\s*["']([^"']+)["']/gi)].map(match=>match[1]);
-  for(const match of html.matchAll(/url\(\s*["']?([^\s"')]+)["']?\s*\)/gi))refs.push(match[1]);
+  // Keep opening script tags (and src), but never parse their JavaScript bodies as HTML/CSS.
+  const markup=html.replace(/(<script\b(?:"[^"]*"|'[^']*'|[^'"<>])*>)\s*[\s\S]*?(<\/script\s*>)/gi,'$1$2');
+  const refs=[...markup.matchAll(/\b(?:src|href)\s*=\s*["']([^"']+)["']/gi)].map(match=>match[1]);
+  for(const match of markup.matchAll(/url\(\s*["']?([^\s"')]+)["']?\s*\)/gi))refs.push(match[1]);
   for(const ref of refs){
     if(/^(?:https?:|data:|mailto:|tel:|\/\/|#)/i.test(ref))continue;
     const name=ref.split(/[?#]/,1)[0].replace(/^\.\//,'');
