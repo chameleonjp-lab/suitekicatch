@@ -27,6 +27,7 @@ jobs:
           node tests/ranking-read-state.cjs
           node tests/best-storage-read-failure.cjs
           node tests/pages-package.cjs
+          node --test tests/play-start-handoff.test.cjs
       - name: Copy only the verified runtime into a new temporary directory
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         id: package
