@@ -147,17 +147,25 @@ try {
    await client.flush();
    const before=calls.slice(), arms=[...timers.values()].map(x=>x.delay);
    const originalTimer=[...timers.keys()][0];
-   denied=false; time+=29999;
+   time+=29999;
    for (let i=0;i<8;i++) await client.flush();
    const early=[calls.length,[...timers.keys()][0],timers.size];
    time+=1;
    for(const [k,{fn}] of [...timers]){timers.delete(k);await fn();}
+   const afterFirst=[calls.length,...[...timers.values()].map(x=>x.delay)];
+   denied=false; time+=29999;
    await client.flush();
-   return {id,before,arms,calls,early,originalTimer,remainingTimers:timers.size};
+   const beforeSecond=calls.length;
+   time+=1;
+   for(const [k,{fn}] of [...timers]){timers.delete(k);await fn();}
+   await client.flush();
+   return {id,before,arms,calls,early,originalTimer,afterFirst,beforeSecond,remainingTimers:timers.size};
  },{key,backupDb,t});
  assert.deepEqual(coldRetry.before,[]);
  assert.deepEqual(coldRetry.arms,[30000]);
  assert.deepEqual(coldRetry.early,[0,coldRetry.originalTimer,1]);
+ assert.deepEqual(coldRetry.afterFirst,[0,30000]);
+ assert.equal(coldRetry.beforeSecond,0);
  assert.equal(coldRetry.remainingTimers,0);
  assert.deepEqual(coldRetry.calls,[{slug:'suiteki_catch',id:coldRetry.id,mode:'default',startedAt:t,legacyOwned:true}]);
  await delayed.close();
