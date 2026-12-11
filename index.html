@@ -918,12 +918,11 @@ const pattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f
 
 // This database contains only fixed start UUIDs/timestamps. No ranking data.
 function createBackup(host) {
-  let factory;
-  try { factory = host.indexedDB; } catch { return undefined; }
-  if (!factory) return undefined;
   const databaseName = 'suiteki_catch:pre-client-start-backup:v1';
   const storeName = 'receipts';
   const open = (create) => new Promise((resolve, reject) => {
+    const factory = host.indexedDB;
+    if (!factory) { resolve(null); return; }
     const req = factory.open(databaseName, 1);
     let blocked = false, absent = false;
     req.onblocked = () => { blocked = true; reject(Error('start backup blocked')); };
@@ -936,7 +935,8 @@ function createBackup(host) {
   });
   async function transact(mode, apply, create = true) {
     const db = await open(create);
-    if (!db) return [];
+    if (!db && mode === "readonly") return [];
+    if (!db) throw Error("start backup unavailable");
     try {
       return await new Promise((resolve, reject) => {
         const tx = db.transaction(storeName, mode);
@@ -992,6 +992,7 @@ function createPlayStartHandoff(win, {
   const observedOnDisk = new Set();
   const backup = createBackup(win), backed = new Map(), writing = new Map(), conflicts = new Set();
   let restoring;
+  let restoreTimer, restoreAt;
   let module;
   let task;
   let timer;
@@ -1079,7 +1080,8 @@ function createPlayStartHandoff(win, {
           backed.delete(id);
         }catch{report("start_storage_read_failed");}
       }
-    })().catch(()=>report("start_backup_read_failed")).finally(()=>{restoring=undefined;});
+    })().then(()=>true,()=>{report("start_backup_read_failed");return false;})
+      .finally(()=>{restoring=undefined;});
     return restoring;
   }
   function record(existing, startedAt = now()) {
@@ -1140,8 +1142,24 @@ function createPlayStartHandoff(win, {
       timer = win.setTimeout(flush, Math.max(1000, retryAt-now()));
   }
   function flush() {
-    if (backup && !task) return restoreBackup().then(flushRecovered);
-    return flushRecovered();
+    if (task) return flushRecovered();
+    if (restoreAt !== undefined && now() < restoreAt) return;
+    return restoreBackup().then(ok => {
+      if (!ok) {
+        if (restoreAt !== undefined && now() < restoreAt) return;
+        restoreAt = now()+30_000;
+        if (restoreTimer !== undefined) win.clearTimeout(restoreTimer);
+        restoreTimer = win.setTimeout(() => {restoreTimer=undefined;return flush();},30_000);
+        return;
+      }
+      restoreAt = undefined;
+      if (restoreTimer !== undefined) {win.clearTimeout(restoreTimer);restoreTimer=undefined;}
+      for (const id of createdHere) {
+        if (!observedOnDisk.has(id) && !conflicts.has(id) && memory.has(id))
+          saveBackup(id,memory.get(id));
+      }
+      return Promise.all([...writing.values()]).then(flushRecovered);
+    });
   }
   function flushRecovered() {
     if (task) { followup = true; return task; }
