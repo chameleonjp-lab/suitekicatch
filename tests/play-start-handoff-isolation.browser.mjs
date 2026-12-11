@@ -14,7 +14,8 @@ const server=createServer((_req,res)=>res.writeHead(200,{'content-type':'text/ht
  ${impl}
  window.make=function(write,io={}){
    const host={navigator,localStorage,crypto,dispatchEvent:event=>dispatchEvent(event),
-     addEventListener(){},setTimeout(){return 1},clearTimeout(){},...io.host};
+     addEventListener(){},setTimeout(){return 1},clearTimeout(){}};
+   Object.defineProperties(host,Object.getOwnPropertyDescriptors(io.host??{}));
    return createPlayStartHandoff(host,{enabled:true,now:()=>${t},load:io.load??(async()=>({PLAY_START_DURABLE_HANDOFF:1,recordPlayStart:write})), ...io.clock});
  };
  </script>`));
@@ -51,9 +52,16 @@ try {
   window.pending=make(async()=>{await new Promise(resolve=>window.allowMove=resolve);return true;});
  },{first,t});
  await left.waitForFunction(()=>typeof allowMove==='function');
+ // The in-flight reader must observe the other tab's write before the ACK.
+ // WebKit delivers cross-page storage updates asynchronously.
  await right.evaluate(({first,t})=>localStorage.setItem(first,JSON.stringify({startedAt:t+50,legacyAttempted:false})),{first,t});
- await left.evaluate(async()=>{allowMove();await pending.flush();});
- assert.deepEqual(await right.evaluate(first=>JSON.parse(localStorage.getItem(first)),first),{startedAt:t+50,legacyAttempted:false});
+ await left.waitForFunction(({first,t})=>JSON.parse(localStorage.getItem(first))?.startedAt===t+50,{first,t});
+ const replacement=await left.evaluate(async(first)=>{
+   allowMove();
+   await pending.flush();
+   return JSON.parse(localStorage.getItem(first));
+ },first);
+ assert.deepEqual(replacement,{startedAt:t+50,legacyAttempted:false});
  console.log(engine+': a deferred start does not block a later JST-day start; a newer local value is never deleted.');
  const compound=await browser.newContext({serviceWorkers:'block'});
  await compound.route('**/*',route=>route.request().url().startsWith(origin)?route.continue():route.abort());
@@ -122,6 +130,56 @@ try {
  assert.deepEqual(await restored(sibling),[],'conflicting durable copies must not send');
  assert.deepEqual(await saved(reload),[{startedAt:t,legacyAttempted:false}]);
  assert.deepEqual(await reload.evaluate(key=>JSON.parse(localStorage.getItem(key)),key),{startedAt:t+3000,legacyAttempted:false});
+ const delayed=await compound.newPage();
+ await delayed.goto(origin);
+ const coldRetry=await delayed.evaluate(async({key,t,backupDb})=>{
+   const coldKey=key.replace(key.split(':').at(-1),'44444444-4444-4444-8444-444444444444');
+   const id=coldKey.split(':').at(-1);
+   await new Promise((resolve,reject)=>{
+     const open=indexedDB.open(backupDb,1);
+     open.onerror=()=>reject(open.error);
+     open.onsuccess=()=>{
+       const db=open.result, tx=db.transaction('receipts','readwrite');
+       tx.oncomplete=()=>{db.close();resolve();};tx.onabort=()=>{db.close();reject(tx.error);};
+       tx.objectStore('receipts').put(JSON.stringify({startedAt:t,legacyAttempted:true}),coldKey);
+     };
+   });
+   let denied=true, time=t+5000, n=0;
+   const calls=[], timers=new Map();
+   const receiver=Object.assign(()=>false,{durable:async(slug,record)=>{calls.push({slug,...record});return true;}});
+   const host={IDBKeyRange,setTimeout(fn,delay){timers.set(++n,{fn,delay});return n;},clearTimeout(id){timers.delete(id);}};
+   Object.defineProperty(host,'indexedDB',{enumerable:true,get(){return window.getColdIndexedDB();}});
+   window.getColdIndexedDB=()=>{if(denied)throw new DOMException('temporary denial','SecurityError');return indexedDB;};
+   const client=make(receiver,{host,clock:{now:()=>time}});
+   await client.flush();
+   const before=calls.slice(), arms=[...timers.values()].map(x=>x.delay);
+   const originalTimer=[...timers.keys()][0];
+   time+=29999;
+   for (let i=0;i<8;i++) await client.flush();
+   const early=[calls.length,[...timers.keys()][0],timers.size];
+   time+=1;
+   for(const [k,{fn}] of [...timers]){timers.delete(k);await fn();}
+   const afterFirst=[calls.length,...[...timers.values()].map(x=>x.delay)];
+   denied=false; time+=29999;
+   await client.flush();
+   const beforeSecond=calls.length;
+   time+=1;
+   for(const [k,{fn}] of [...timers]){timers.delete(k);await fn();}
+   await client.flush();
+   return {id,before,arms,calls,early,originalTimer,afterFirst,beforeSecond,remainingTimers:timers.size};
+ },{key,backupDb,t});
+ assert.deepEqual(coldRetry.before,[]);
+ assert.deepEqual(coldRetry.arms,[30000]);
+ assert.deepEqual(coldRetry.early,[0,coldRetry.originalTimer,1]);
+ assert.deepEqual(coldRetry.afterFirst,[0,30000]);
+ assert.equal(coldRetry.beforeSecond,0);
+ assert.equal(coldRetry.remainingTimers,0);
+ assert.deepEqual(coldRetry.calls,[{slug:'suiteki_catch',id:coldRetry.id,mode:'default',startedAt:t,legacyOwned:true}]);
+ await delayed.close();
+ const afterAck=await compound.newPage();
+ await afterAck.goto(origin);
+ assert.deepEqual(await restored(afterAck),[],'reopening after acknowledged recovery does not send it again');
+ assert.deepEqual(await saved(afterAck),[{startedAt:t,legacyAttempted:false}],'only the deliberately conflicting backup remains');
  await compound.close();
  console.log(engine+': a failed module import and denied LocalStorage preserve an exact IndexedDB-only start across close, reopen and two concurrent tabs.');
 }finally{await browser?.close();server.close();}
