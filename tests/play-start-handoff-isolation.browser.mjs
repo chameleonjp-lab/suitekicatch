@@ -52,9 +52,16 @@ try {
   window.pending=make(async()=>{await new Promise(resolve=>window.allowMove=resolve);return true;});
  },{first,t});
  await left.waitForFunction(()=>typeof allowMove==='function');
+ // The in-flight reader must observe the other tab's write before the ACK.
+ // WebKit delivers cross-page storage updates asynchronously.
  await right.evaluate(({first,t})=>localStorage.setItem(first,JSON.stringify({startedAt:t+50,legacyAttempted:false})),{first,t});
- await left.evaluate(async()=>{allowMove();await pending.flush();});
- assert.deepEqual(await right.evaluate(first=>JSON.parse(localStorage.getItem(first)),first),{startedAt:t+50,legacyAttempted:false});
+ await left.waitForFunction(({first,t})=>JSON.parse(localStorage.getItem(first))?.startedAt===t+50,{first,t});
+ const replacement=await left.evaluate(async(first)=>{
+   allowMove();
+   await pending.flush();
+   return JSON.parse(localStorage.getItem(first));
+ },first);
+ assert.deepEqual(replacement,{startedAt:t+50,legacyAttempted:false});
  console.log(engine+': a deferred start does not block a later JST-day start; a newer local value is never deleted.');
  const compound=await browser.newContext({serviceWorkers:'block'});
  await compound.route('**/*',route=>route.request().url().startsWith(origin)?route.continue():route.abort());
