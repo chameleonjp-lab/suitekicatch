@@ -70,3 +70,19 @@ test('an unreadable saved start is kept while an independent valid start is adop
  assert.equal(f.rows.get(prefix+a),'{unfinished');
  assert.equal(f.rows.has(prefix+b),false);
 });
+
+for(const batchEnabled of [false,true])for(const kind of ['timer','pagehide','backup pending'])test('preserves offline start date and ownership: '+batchEnabled+'/'+kind,()=>{
+ const rows=new Map(),timers=new Map(),listeners=new Map();let available=false,n=0,loads=0;
+ const original=at+981;
+ const win={navigator:{onLine:false},indexedDB:kind==='backup pending'?{open:()=>({})}:undefined,
+  get localStorage(){if(!available)throw Error('temporary denial');return {get length(){return rows.size},key:i=>[...rows.keys()][i],getItem:k=>rows.get(k)??null,setItem:(k,v)=>rows.set(k,v)};},
+  addEventListener:(event,f)=>listeners.set(event,f),dispatchEvent(){},
+  setTimeout(fn){timers.set(++n,fn);return n;},clearTimeout:k=>timers.delete(k)};
+ const handoff=expose(win,{enabled:true,batchEnabled,load:async()=>{loads++;throw Error('offline');}});
+ handoff.record(a,original);assert.equal(rows.size,0);
+ available=true;
+ if(kind==='pagehide')listeners.get(kind)();
+ else for(const [id,fn] of [...timers]){timers.delete(id);fn();}
+ assert.deepEqual(JSON.parse(rows.get(prefix+a)),{startedAt:original,legacyAttempted:!batchEnabled});
+ assert.equal(timers.size,0);assert.equal(loads,0);
+});
