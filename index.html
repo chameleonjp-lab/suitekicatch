@@ -421,11 +421,19 @@
     @media (max-height: 480px) {
       .play-field {
         min-height: 120px;
-        min-height: clamp(120px, 100dvh - 58px - max(10px, env(safe-area-inset-top)) - max(10px, env(safe-area-inset-bottom)), 360px);
-        container-type: size;
+        --field-height: clamp(120px, 100dvh - 58px - max(10px, env(safe-area-inset-top)) - max(10px, env(safe-area-inset-bottom)), 360px);
+        min-height: var(--field-height);
       }
-      .drop { font-size: min(clamp(42px, 15vw, 64px), 15cqh); }
-      .cup-wrap { width: min(58vw, 230px, 64cqh); height: min(34vw, 138px, 38cqh); }
+      .drop {
+        --drop-size: clamp(18px, var(--field-height) * 0.15, clamp(42px, 15vw, 64px));
+        width: var(--drop-size);
+        height: var(--drop-size);
+        font-size: var(--drop-size);
+      }
+      .cup-wrap {
+        width: clamp(76px, var(--field-height) * 0.64, min(58vw, 230px));
+        height: clamp(45px, var(--field-height) * 0.38, min(34vw, 138px));
+      }
     }
 
     .name-modal {

@@ -71,14 +71,17 @@ try {
      const recovered=await page.evaluate(()=>{
        const drop=document.querySelector('#drop'), v=window.visualViewport;
        const rect=drop.getBoundingClientRect(), x=rect.left+rect.width/2, y=rect.top+rect.height/2;
+       const cup=document.querySelector('.cup-wrap').getBoundingClientRect();
+       const sizes=[rect.width,rect.height,parseFloat(getComputedStyle(drop).fontSize),cup.width,cup.height];
        const hit=window.realHit;
        const before=hit(x,y)?.id;
        document.querySelector('#fixtureCover').remove();
        const after=hit(x,y)?.id;
        window.uncoveredAt=performance.now();
-       return {before,after,inView:x>=v.offsetLeft&&x<v.offsetLeft+v.width&&y>=v.offsetTop&&y<v.offsetTop+v.height};
+       return {sizes,before,after,inView:x>=v.offsetLeft&&x<v.offsetLeft+v.width&&y>=v.offsetTop&&y<v.offsetTop+v.height};
      });
-     assert.deepEqual(recovered,{before:'fixtureCover',after:'tapLayer',inView:true});
+     assert.ok(recovered.sizes.every(n=>n>0),JSON.stringify(recovered.sizes));
+     assert.deepEqual(recovered,{sizes:recovered.sizes,before:'fixtureCover',after:'tapLayer',inView:true});
      await page.clock.runFor(300);
      const trace=await page.evaluate(()=>{
        delete document.elementFromPoint;
@@ -92,7 +95,7 @@ try {
    const view=await page.evaluate(()=>{
      const d=document.querySelector('#drop').getBoundingClientRect();
      const cup=document.querySelector('.cup-wrap').getBoundingClientRect();
-     return {visible:d.top>=0&&d.bottom<cup.top&&cup.bottom<=innerHeight,
+     return {visible:d.width>0&&d.height>0&&cup.width>0&&cup.height>0&&d.top>=0&&d.bottom<cup.top&&cup.bottom<=innerHeight,
        hit:document.elementFromPoint(d.left+d.width/2,d.top+d.height/2)?.id};
    });
    assert.deepEqual(view,{visible:true,hit:'tapLayer'});
