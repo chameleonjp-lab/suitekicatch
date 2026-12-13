@@ -41,17 +41,53 @@ try {
    assert.equal((await received()).length,expected-1,'countdown does not count');
    if(expected===2){
      await page.evaluate(()=>{
+       const hit=document.elementFromPoint.bind(document);
+       window.realHit=hit;
+       const drop=document.querySelector('#drop'), rect=drop.getBoundingClientRect.bind(drop);
+       window.rectTrace=[];
+       drop.getBoundingClientRect=()=>{
+         const box=rect(),v=visualViewport;
+         window.rectTrace.push([performance.now(),box.x,box.y,box.width,box.height,v.offsetLeft,v.offsetTop,v.width,v.height]);
+         return box;
+       };
+       window.lookupTrace=[];
+       document.elementFromPoint=(px,py)=>{
+         const node=hit(px,py);
+         window.lookupTrace.push({ms:performance.now(),id:node?.id,x:px,y:py});
+         return node;
+       };
        const cover=document.createElement('div');
        cover.id='fixtureCover';
        cover.style.cssText='position:fixed;inset:0;z-index:999';
        document.body.appendChild(cover);
      });
      await page.clock.runFor(4150);
+     // Leave at least one retry fully coalesced (a suspended tab), then run a normal retry while covered.
      await page.clock.fastForward(66000);
+     await page.clock.runFor(300);
      assert.equal((await received()).length,1,'covered replay must not start');
      assert.equal(await page.locator('#retireBtn').isDisabled(),true);
-     await page.locator('#fixtureCover').evaluate(el=>el.remove());
+     // Observe the actual app's lookup, not a new post-hoc test hit alone.
+     const recovered=await page.evaluate(()=>{
+       const drop=document.querySelector('#drop'), v=window.visualViewport;
+       const rect=drop.getBoundingClientRect(), x=rect.left+rect.width/2, y=rect.top+rect.height/2;
+       const hit=window.realHit;
+       const before=hit(x,y)?.id;
+       document.querySelector('#fixtureCover').remove();
+       const after=hit(x,y)?.id;
+       window.uncoveredAt=performance.now();
+       return {before,after,inView:x>=v.offsetLeft&&x<v.offsetLeft+v.width&&y>=v.offsetTop&&y<v.offsetTop+v.height};
+     });
+     assert.deepEqual(recovered,{before:'fixtureCover',after:'tapLayer',inView:true});
      await page.clock.runFor(300);
+     const trace=await page.evaluate(()=>{
+       delete document.elementFromPoint;
+       delete document.querySelector("#drop").getBoundingClientRect;
+       return {rects:window.rectTrace.slice(-5),hits:window.lookupTrace,t0:window.uncoveredAt,hidden:document.hidden,count:document.querySelector('#countdownOverlay').textContent,
+         overlay:document.querySelector('#countdownOverlay').className,disabled:document.querySelector('#retireBtn').disabled};
+     });
+     assert.ok(trace.hits.filter(h=>h.id==='fixtureCover').length>=2&&
+       trace.hits.some(h=>h.id==='tapLayer'&&h.ms>=trace.t0&&h.ms-trace.t0<=300)&&!trace.disabled,JSON.stringify(trace));
    }else await page.clock.runFor(4150);
    const view=await page.evaluate(()=>{
      const d=document.querySelector('#drop').getBoundingClientRect();
@@ -78,6 +114,7 @@ try {
  await page.locator('#retryBtn').waitFor({state:'visible'});
  assert.equal((await received()).length,1,'result or retirement does not count');
  await page.setViewportSize({width:640,height:280});
+ await page.waitForFunction(()=>visualViewport.width===innerWidth&&visualViewport.height===innerHeight,null,{timeout:2000});
  await page.evaluate(()=>window.scrollTo(0,document.body.scrollHeight));
  const second=await start('#retryBtn',2);
  assert.notEqual(second.id,first.id,'replay gets a different identity');
