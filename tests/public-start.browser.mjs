@@ -10,7 +10,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 const {stageRuntime}=require('../scripts/package-pages.cjs');
 const root=fileURLToPath(new URL('..',import.meta.url));
 const staged=stageRuntime(root,await mkdtemp(join(tmpdir(),'suitekicatch-ui-')));
-const official='https://chameleonjp-lab.github.io';
+const official='https://chameleonjp.com';
 const prefix='/suitekicatch/';
 const mockLab='/chameleonjp_lab/play-start.js';
 const assets=new Set(['index.html','languages.js','i18n.js','audio.js','normal-score-ack8.js','social-card-9b54ee76.jpg']);
@@ -18,6 +18,7 @@ const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}
 const browser=await chromium.launch({...(process.env.CHROMIUM_PATH?{executablePath:process.env.CHROMIUM_PATH}:{}),args:['--no-sandbox']});
 try {
  const context=await browser.newContext({viewport:{width:402,height:700},serviceWorkers:'block'});
+ await context.routeWebSocket('**/*',socket=>socket.close());
  await context.route('**/*',async route=>{
    const url=new URL(route.request().url());
    if(url.origin!==official || route.request().method()!=='GET')return route.abort();
@@ -38,7 +39,27 @@ try {
    await page.locator(button).click();
    assert.equal(await page.locator('#retireBtn').isDisabled(),true,'countdown has not unlocked play');
    assert.equal((await received()).length,expected-1,'countdown does not count');
-   await page.clock.runFor(4150);
+   if(expected===2){
+     await page.evaluate(()=>{
+       const cover=document.createElement('div');
+       cover.id='fixtureCover';
+       cover.style.cssText='position:fixed;inset:0;z-index:999';
+       document.body.appendChild(cover);
+     });
+     await page.clock.runFor(4150);
+     await page.clock.fastForward(66000);
+     assert.equal((await received()).length,1,'covered replay must not start');
+     assert.equal(await page.locator('#retireBtn').isDisabled(),true);
+     await page.locator('#fixtureCover').evaluate(el=>el.remove());
+     await page.clock.runFor(300);
+   }else await page.clock.runFor(4150);
+   const view=await page.evaluate(()=>{
+     const d=document.querySelector('#drop').getBoundingClientRect();
+     const cup=document.querySelector('.cup-wrap').getBoundingClientRect();
+     return {visible:d.top>=0&&d.bottom<cup.top&&cup.bottom<=innerHeight,
+       hit:document.elementFromPoint(d.left+d.width/2,d.top+d.height/2)?.id};
+   });
+   assert.deepEqual(view,{visible:true,hit:'tapLayer'});
    assert.equal(await page.locator('#retireBtn').isEnabled(),true,'the game became playable');
    await page.waitForFunction(n=>(window.fixtureReceipts??[]).length>=n,expected,{timeout:1500})
     .catch(()=>assert.fail('playable game did not forward its real start'));
@@ -56,10 +77,18 @@ try {
  await page.locator('#retireBtn').click();
  await page.locator('#retryBtn').waitFor({state:'visible'});
  assert.equal((await received()).length,1,'result or retirement does not count');
+ await page.setViewportSize({width:640,height:280});
+ await page.evaluate(()=>window.scrollTo(0,document.body.scrollHeight));
  const second=await start('#retryBtn',2);
  assert.notEqual(second.id,first.id,'replay gets a different identity');
  assert.ok(second.startedAt>first.startedAt);
  await page.clock.runFor(500);
  assert.equal((await received()).length,2);
- console.log('Packaged Chromium: home/countdown 0, playable 1, retirement unchanged, replay +1 with new UUID; receiver mocked.');
+ await page.locator('#tapLayer').click();
+ await page.locator('#endBtn').click();
+ await page.evaluate(()=>window.scrollTo(0,document.body.scrollHeight));
+ const third=await start('#startBtn',3);
+ assert.notEqual(third.id,second.id);
+ assert.notEqual(third.id,first.id);
+ console.log('Isolated Chromium: portrait, covered landscape replay, landscape home; three starts, three IDs, mocked receiver.');
 } finally { await browser.close(); }
