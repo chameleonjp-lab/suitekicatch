@@ -1554,9 +1554,27 @@ const commonPlayStartHandoff = createPlayStartHandoff(window, { batchEnabled:fal
         clearOnlineDisplays();
       }
 
+      // Only the pre-play countdown waits; the active game's clock never pauses.
+      let awayBeforePlay = false;
+      let heldStep = null;
+      function wakeCountdown() {
+        if (awayBeforePlay || document.hidden || !heldStep) return;
+        const step = heldStep;
+        heldStep = null;
+        step();
+      }
+      window.addEventListener("pagehide", () => { awayBeforePlay = true; });
+      window.addEventListener("pageshow", () => { awayBeforePlay = false; wakeCountdown(); });
+
       function beginCountdown() {
+        heldStep = null;
         const participation = activeParticipation;
         const isCurrent = () => countdownRunning && activeParticipation === participation;
+        const scheduleStep = step => window.setTimeout(() => {
+          if (!isCurrent()) return;
+          if (awayBeforePlay || document.hidden) heldStep = step;
+          else step();
+        }, 1000);
         countdownRunning = true;
         gameActive = false;
         prepareGameVisuals();
@@ -1577,20 +1595,20 @@ const commonPlayStartHandoff = createPlayStartHandoff(window, { batchEnabled:fal
           if (index < counts.length) {
             els.countdownOverlay.textContent = counts[index];
             gameAudio.play("countdown");
-            window.setTimeout(tick, 1000);
+            scheduleStep(tick);
             return;
           }
 
-          window.setTimeout(() => {
+          scheduleStep(() => {
             if (!isCurrent()) return;
             els.countdownOverlay.classList.remove("active");
             countdownRunning = false;
             startGame();
             gameAudio.play("start");
-          }, 1000);
+          });
         };
 
-        window.setTimeout(tick, 1000);
+        scheduleStep(tick);
       }
 
       function getSupabaseClient() {
@@ -2250,6 +2268,7 @@ const commonPlayStartHandoff = createPlayStartHandoff(window, { batchEnabled:fal
       }
 
       function goHome() {
+        heldStep = null;
         gameActive = false;
         countdownRunning = false;
         els.countdownOverlay.classList.remove("active");
@@ -2312,9 +2331,7 @@ const commonPlayStartHandoff = createPlayStartHandoff(window, { batchEnabled:fal
         els.tapLayer.addEventListener("mousedown", handleGameTouch);
       }
 
-      document.addEventListener("visibilitychange", () => {
-        // 一時停止は入れない仕様なので、ここでは何もしない
-      });
+      document.addEventListener("visibilitychange", wakeCountdown);
 
       els.nameInput.value = readSavedPlayerName();
       bindAudioControls();

@@ -38,3 +38,65 @@ test('unreadable or missing date storage cannot claim durability for an unsaved 
  helper.record(id,stamp);await helper.flush();
  assert.equal(seen,0);assert.equal(rows.get(key),'broken');
 });
+
+function runtime(){
+ const take=(a,b)=>{const i=html.indexOf(a),j=html.indexOf(b,i+1);assert.ok(i>=0&&j>i,a);return html.slice(i,j)};
+ const window=new EventTarget(),document=new EventTarget(),tasks=[],starts=[],noop=()=>{};
+ const overlay={classList:{add:noop,remove:noop}};
+ let ms=0;
+ let seq=0;
+ window.crypto={randomUUID:()=>seq++===0?id:id.slice(0,-1)+"9"};
+ window.setTimeout=(fn,delay)=>{assert.equal(delay,1000);tasks.push(fn)};
+ const env={window,document,els:{countdownOverlay:overlay,retireBtn:{},drop:{style:{}}},
+   gameAudio:{play:noop},showScreen:noop,clearOnlineDisplays:noop,gameActive:false,
+   countdownRunning:false,animationId:null,onlineResultInfo:null,latestResult:null,
+   scoreSubmitted:false,startTime:0,CLEAR_MS:65000,CLEAR_SECONDS:65,activeParticipation:{},
+   commonPlayStartHandoff:{record:(...args)=>starts.push(args)},Date:{now:()=>stamp+ms},
+   performance:{now:()=>ms},updateBestDisplay:noop,cancelAnimationFrame:noop,requestAnimationFrame:()=>1};
+ vm.runInNewContext([
+   take('function prepareGameVisuals()', 'function getSupabaseClient()'),
+   take('function getElapsedMs()', 'function finishGame(action)'),
+   take('function goHome()', 'els.startBtn.addEventListener'),
+   html.slice(html.lastIndexOf('document.addEventListener("visibilitychange",'), html.indexOf('els.nameInput.value = readSavedPlayerName();'))
+ ].join('\n'),env);
+ return {env,starts,tasks,advance:t=>{ms+=t},fire(){ms+=1000;const task=tasks.shift();task();return task},
+  visibility(hidden){document.hidden=hidden;document.dispatchEvent(new Event('visibilitychange'))},
+  lifecycle(name){window.dispatchEvent(new Event(name))}};
+}
+for(const reason of ['hidden-early','hidden-final','pagehide-first','pageshow-hidden'])test('only the countdown waits: '+reason,()=>{
+ const {env:e,starts,tasks,advance,fire,visibility,lifecycle}=runtime();
+ e.beginCountdown();
+ const n=reason==='hidden-early'?1:4;
+ for(let i=1;i<n;i++)fire();
+ const word=e.els.countdownOverlay.textContent;
+ if(reason.startsWith('page'))lifecycle('pagehide');
+ if(reason!=='pagehide-first')visibility(true);
+ const stale=fire();
+ visibility(true);advance(66000);
+ assert.deepEqual(starts,[]);assert.equal(e.gameActive,false);
+ assert.equal(e.els.retireBtn.disabled,true);assert.equal(e.els.countdownOverlay.textContent,word);
+ assert.equal(tasks.length,0);
+ if(reason==='pagehide-first')e.document.hidden=false;
+ lifecycle('pageshow');lifecycle('pageshow');
+ if(reason==='pagehide-first')assert.equal(starts.length,1);
+ else assert.equal(starts.length,0);
+ visibility(false);visibility(false);
+ for(let i=n;i<4;i++)fire();
+ assert.deepEqual(starts,[[id,stamp+70000]]);
+ assert.equal(e.els.retireBtn.disabled,false);
+ assert.equal(e.getScoreSeconds(e.getElapsedMs()),1);
+ visibility(true);advance(65000);visibility(false);
+ assert.equal(e.getScoreSeconds(e.getElapsedMs()),65,'no pausing after release');
+ assert.equal(e.gameActive,true,'65s alone does not clear');
+ e.goHome();e.activeParticipation={};e.beginCountdown();stale();
+ assert.equal(tasks.length,1);assert.equal(e.els.countdownOverlay.textContent,'3');
+ for(let i=0;i<4;i++)fire();
+ assert.equal(starts.length,2);assert.notEqual(starts[0][0],starts[1][0]);
+});
+test('going home cancels the held final callback, including on replay',()=>{
+ const {env:e,starts,fire,visibility}=runtime();
+ e.beginCountdown();fire();fire();fire();visibility(true);fire();
+ e.goHome();e.activeParticipation={};e.beginCountdown();visibility(false);
+ assert.deepEqual(starts,[]);
+ fire();fire();fire();fire();assert.deepEqual(starts,[[id,stamp+8000]]);
+});
