@@ -417,6 +417,25 @@
       }
     }
 
+    /* A short landscape viewport must still show both the first drop and cup. */
+    @media (max-height: 480px) {
+      .play-field {
+        min-height: 120px;
+        --field-height: clamp(120px, 100dvh - 58px - max(10px, env(safe-area-inset-top)) - max(10px, env(safe-area-inset-bottom)), 360px);
+        min-height: var(--field-height);
+      }
+      .drop {
+        --drop-size: clamp(18px, var(--field-height) * 0.15, clamp(42px, 15vw, 64px));
+        width: var(--drop-size);
+        height: var(--drop-size);
+        font-size: var(--drop-size);
+      }
+      .cup-wrap {
+        width: clamp(76px, var(--field-height) * 0.64, min(58vw, 230px));
+        height: clamp(45px, var(--field-height) * 0.38, min(34vw, 138px));
+      }
+    }
+
     .name-modal {
       position: fixed;
       inset: 0;
@@ -1554,13 +1573,51 @@ const commonPlayStartHandoff = createPlayStartHandoff(window, { batchEnabled:fal
         clearOnlineDisplays();
       }
 
+      // Only the pre-play countdown waits; the active game's clock never pauses.
+      let awayBeforePlay = false;
+      let heldStep = null;
+      function wakeCountdown() {
+        if (awayBeforePlay || document.hidden || !heldStep) return;
+        const step = heldStep;
+        heldStep = null;
+        step();
+      }
+      window.addEventListener("pagehide", () => { awayBeforePlay = true; });
+      window.addEventListener("pageshow", () => { awayBeforePlay = false; wakeCountdown(); });
+
+      function firstDropReady() {
+        const { drop, tapLayer } = els;
+        const r = drop.getBoundingClientRect();
+        if (!(r.width > 0 && r.height > 0)) return false;
+        for (const node of [els.gameScreen, drop.parentElement, drop]) {
+          const css = getComputedStyle(node);
+          if (css.visibility !== "visible" || Number(css.opacity) === 0) return false;
+        }
+        const x = r.left + r.width / 2, y = r.top + r.height / 2;
+        const v = window.visualViewport;
+        const left = v ? v.offsetLeft : 0, top = v ? v.offsetTop : 0;
+        if (x < left || x >= left + (v ? v.width : window.innerWidth) ||
+            y < top || y >= top + (v ? v.height : window.innerHeight)) {
+          drop.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+          return false;
+        }
+        return document.elementFromPoint(x, y) === tapLayer;
+      }
+
       function beginCountdown() {
+        heldStep = null;
         const participation = activeParticipation;
         const isCurrent = () => countdownRunning && activeParticipation === participation;
+        const scheduleStep = step => window.setTimeout(() => {
+          if (!isCurrent()) return;
+          if (awayBeforePlay || document.hidden) heldStep = step;
+          else step();
+        }, 1000);
         countdownRunning = true;
         gameActive = false;
         prepareGameVisuals();
         showScreen("game");
+        if (window.scrollY) window.scrollTo(0, 0);
         els.retireBtn.disabled = true;
 
         const counts = ["3", "2", "1"];
@@ -1577,20 +1634,27 @@ const commonPlayStartHandoff = createPlayStartHandoff(window, { batchEnabled:fal
           if (index < counts.length) {
             els.countdownOverlay.textContent = counts[index];
             gameAudio.play("countdown");
-            window.setTimeout(tick, 1000);
+            scheduleStep(tick);
             return;
           }
 
-          window.setTimeout(() => {
+          const requestOpening = () => { if (isCurrent()) requestAnimationFrame(open); };
+          const open = () => {
             if (!isCurrent()) return;
+            if (awayBeforePlay || document.hidden) { heldStep = requestOpening; return; }
+            if (!firstDropReady()) {
+              window.setTimeout(requestOpening, 200);
+              return;
+            }
             els.countdownOverlay.classList.remove("active");
             countdownRunning = false;
             startGame();
             gameAudio.play("start");
-          }, 1000);
+          };
+          scheduleStep(requestOpening);
         };
 
-        window.setTimeout(tick, 1000);
+        scheduleStep(tick);
       }
 
       function getSupabaseClient() {
@@ -2250,6 +2314,7 @@ const commonPlayStartHandoff = createPlayStartHandoff(window, { batchEnabled:fal
       }
 
       function goHome() {
+        heldStep = null;
         gameActive = false;
         countdownRunning = false;
         els.countdownOverlay.classList.remove("active");
@@ -2312,9 +2377,7 @@ const commonPlayStartHandoff = createPlayStartHandoff(window, { batchEnabled:fal
         els.tapLayer.addEventListener("mousedown", handleGameTouch);
       }
 
-      document.addEventListener("visibilitychange", () => {
-        // 一時停止は入れない仕様なので、ここでは何もしない
-      });
+      document.addEventListener("visibilitychange", wakeCountdown);
 
       els.nameInput.value = readSavedPlayerName();
       bindAudioControls();
